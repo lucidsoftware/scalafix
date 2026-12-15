@@ -12,18 +12,13 @@ inThisBuild(
 
 Global / cancelable := true
 // sbt 2 defaults to exporting packaged jars on the inter-project classpath.
-// That breaks this build in two ways:
-// - target/out/**/*.jar are symlinks to extension-less blobs of the sbt cache
-//   (cas/sha256-<hash>-<size>), and the in-process test class loader resolves
-//   symlinks (sbt/sbt#9472). RuleCompilerClasspath hands that runtime
-//   classpath to scalac/dotty, whose AbstractFile.getDirectory silently drops
-//   any file not named *.jar or *.zip, so rules compiled from source in tests
-//   do not see scalafix-core & co.
-// - `compat-metaconfig-macros` relies on its `metaconfig.generic` package
-//   shadowing the Scala 2.13 macros. On conflicting top-level definitions,
-//   the Scala 3 compiler keeps the one from the youngest class file, and fails
-//   on a tie: packaged by sbt, both jars stamp all entries with the default
-//   packageTimestamp (2010-01-01), while class files are always younger.
+// That breaks this build:
+// target/out/**/*.jar are symlinks to extension-less blobs of the sbt cache
+// (cas/sha256-<hash>-<size>), and the in-process test class loader resolves
+// symlinks (sbt/sbt#9472). RuleCompilerClasspath hands that runtime
+// classpath to scalac/dotty, whose AbstractFile.getDirectory silently drops
+// any file not named *.jar or *.zip, so rules compiled from source in tests
+// do not see scalafix-core & co.
 // Keep exporting class directories, as sbt 1 did.
 Global / exportJars := false
 LocalRootProject / mimaReportBinaryIssues := {}
@@ -70,23 +65,12 @@ lazy val interfaces = project
   )
   .disablePlugins(ScalafixPlugin)
 
-// Scala 3 macros vendored separately (i.e. without runtime classes), to
-// shadow Scala 2.13 macros in the Scala 3 compiler classpath, while producing
-// code valid against Scala 2.13 bytecode
-// TODO: after replacing with metaconfig_3, remove -Wconf filter in ScalafixBuild
-lazy val `compat-metaconfig-macros` = projectMatrix
-  .settings(
-    libraryDependencies += metaconfig.cross(CrossVersion.for3Use2_13)
-  )
-  .defaultAxes(VirtualAxis.jvm)
-  .jvmPlatform(cliScalaVersions)
-  .disablePlugins(ScalafixPlugin)
-
 lazy val core = projectMatrix
   .in(file("scalafix-core"))
   .settings(
     moduleName := "scalafix-core",
     buildInfoSettingsForCore,
+    noMimaForScala3,
     libraryDependencies ++= Seq(
       googleDiff,
       metaconfig,
@@ -99,28 +83,9 @@ lazy val core = projectMatrix
   .jvmPlatform(coreScalaVersions)
   .enablePlugins(BuildInfoPlugin)
 
-// keep compiling core3 without exposing it to matrix projects, just
-// to make https://github.com/scalacenter/scalafix/issues/2041 easier
-lazy val core3 = project
-  .in(file("scalafix-core"))
-  .settings(
-    noPublishAndNoMima,
-    buildInfoSettingsForCore,
-    scalaVersion := scala33,
-    libraryDependencies ++= Seq(
-      googleDiff,
-      metaconfig,
-      scalameta,
-      semanticdbShared,
-      collectionCompat
-    )
-  )
-  .enablePlugins(BuildInfoPlugin)
-
 lazy val rules = projectMatrix
   .in(file("scalafix-rules"))
   .settings(
-    allowMismatchScala := isScala3.value,
     moduleName := "scalafix-rules",
     description := "Built-in Scalafix rules",
     isFullCrossVersion,
@@ -141,9 +106,7 @@ lazy val rules = projectMatrix
     }
   )
   .defaultAxes(VirtualAxis.jvm)
-  .jvmPlatform(CrossVersion.full, cliScalaVersions)
-  .dependsOn(`compat-metaconfig-macros` % "provided")
-  .dependsOn(core)
+  .jvmPlatformDependingOnCore(core, cliScalaVersions)
   .enablePlugins(BuildInfoPlugin)
 
 lazy val reflect = projectMatrix
@@ -151,39 +114,39 @@ lazy val reflect = projectMatrix
   .settings(
     moduleName := "scalafix-reflect",
     isFullCrossVersion,
-    libraryDependencies ++= Seq(
-      coursierInterfaces,
-      semanticdbScalacCore,
-      orgScalaLang % "scala-compiler" % scalaVersion.value,
-      orgScalaLang % "scala-reflect" % scalaVersion.value
-    )
+    noMimaForScala3,
+    scalacOptions ++= {
+      // Sources shared with Scala 2.12 cannot pass implicits with `using`
+      if (isScala3.value)
+        Seq(
+          "-Wconf:msg=Implicit parameters should be provided with a `using` clause:s"
+        )
+      else Nil
+    },
+    libraryDependencies += coursierInterfaces,
+    libraryDependencies ++= {
+      if (isScala3.value)
+        Seq(
+          // CrossVersion.for3Use2_13 would only lookup a binary version artifact, but this is published with full version
+          semanticdbScalacCore
+            .cross(CrossVersion.constant(scala213))
+            .exclude213(semanticdbShared),
+          orgScalaLang %% "scala3-compiler" % scalaVersion.value
+        )
+      else
+        Seq(
+          semanticdbScalacCore,
+          orgScalaLang % "scala-compiler" % scalaVersion.value,
+          orgScalaLang % "scala-reflect" % scalaVersion.value
+        )
+    }
   )
   .defaultAxes(VirtualAxis.jvm)
-  .jvmPlatform(coreScalaVersions)
-  .dependsOn(core)
-
-// keep compiling reflect3 without exposing it to matrix projects, just
-// to make https://github.com/scalacenter/scalafix/issues/2041 easier
-lazy val reflect3 = project
-  .in(file("scalafix-reflect"))
-  .settings(
-    isFullCrossVersion,
-    noPublishAndNoMima,
-    scalaVersion := scala33,
-    libraryDependencies ++= Seq(
-      // CrossVersion.for3Use2_13 would only lookup a binary version artifact, but this is published with full version
-      semanticdbScalacCore
-        .cross(CrossVersion.constant(scala213))
-        .exclude213(semanticdbShared),
-      orgScalaLang %% "scala3-compiler" % scalaVersion.value
-    )
-  )
-  .dependsOn(core3)
+  .jvmPlatformDependingOnCore(core, cliScalaVersions)
 
 lazy val cli = projectMatrix
   .in(file("scalafix-cli"))
   .settings(
-    allowMismatchScala := isScala3.value,
     moduleName := "scalafix-cli",
     isFullCrossVersion,
     libraryDependencies ++= Seq(
@@ -198,19 +161,6 @@ lazy val cli = projectMatrix
         // disappeared from the classpath to link
         runtimeDepsForBackwardCompatibility.map(_ % Runtime)
     },
-    // companion of `.dependsOn(reflect)`
-    // issue reported in https://github.com/sbt/sbt/issues/7405
-    // using workaround from https://github.com/sbt/sbt/issues/5369#issue-549758513
-    // https://github.com/sbt/sbt-projectmatrix/pull/97 only fixed dependencies to binary versions
-    projectDependencies := {
-      if (isScala3.value)
-        projectDependencies.value.map { dep =>
-          val matches = dep.name == "scalafix-reflect"
-          if (matches) dep.cross(CrossVersion.constant(scala213))
-          else dep
-        }
-      else projectDependencies.value
-    },
     publishLocalTransitive := Def.taskDyn {
       val ref = thisProjectRef.value
       publishLocal.all(ScopeFilter(inDependencies(ref)))
@@ -219,7 +169,6 @@ lazy val cli = projectMatrix
   .defaultAxes(VirtualAxis.jvm)
   .jvmPlatform(CrossVersion.full, cliScalaVersions)
   .dependsOn(interfaces)
-  .dependsOn(`compat-metaconfig-macros` % "provided")
   .dependsOn(reflect, rules)
 
 lazy val testkit = projectMatrix
@@ -307,14 +256,7 @@ lazy val unit = projectMatrix
       munit,
       scalatest
     ),
-    libraryDependencies += {
-      if (!isScala3.value) {
-        scalametaTeskitFor3Use2_13
-      } else {
-        // exclude _2.13 artifacts that have their _3 counterpart in the classpath
-        scalametaTeskitFor3Use2_13.exclude213(munit)
-      }
-    },
+    libraryDependencies += scalametaTeskit,
     buildInfoPackage := "scalafix.tests",
     buildInfoObject := "UnitBuildInfo",
     buildInfoKeys := Seq[BuildInfoKey](
@@ -341,7 +283,7 @@ lazy val integration = projectMatrix
         Seq(
           orgScalaLang %% "scala3-compiler" % scalaVersion.value,
           // exclude _2.13 artifacts that have their _3 counterpart in the classpath
-          coursierFor3Use2_13.exclude213(scalaXml)
+          coursierFor3Use2_13.exclude213(scalaXml, collectionCompat)
         )
       }
     },

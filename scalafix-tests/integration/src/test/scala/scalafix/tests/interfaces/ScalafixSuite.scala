@@ -200,7 +200,7 @@ class ScalafixSuite extends AnyFunSuite {
       .withWorkingDirectory(ruleSource.getParent)
       .run()
     val expectedScalaVersion = scalaVersion match {
-      case scala3 if scala3.startsWith("3") => "2.13"
+      case scala3 if scala3.startsWith("3") => "3."
       case scala2 => scala2
     }
     assert(maybeDiagnostic.get.message.startsWith(expectedScalaVersion))
@@ -273,7 +273,7 @@ class ScalafixSuite extends AnyFunSuite {
       "com.github.xuwei-k::scalafix-rules:0.2.1" -> "KindProjector"
     )
 
-    val availableRules = scalafixAPI.newArguments
+    def availableRules = scalafixAPI.newArguments
       .withToolClasspath(
         Seq[URL]().asJava,
         ruleForDependency.keys.toList.asJava,
@@ -283,9 +283,18 @@ class ScalafixSuite extends AnyFunSuite {
       .asScala
       .map(_.name)
 
-    assert(availableRules.contains("RemoveUnused")) // built-in
-    ruleForDependency.values.foreach { rule =>
-      assert(availableRules.contains(rule))
+    if (scalaVersion.startsWith("3")) {
+      // These rules won't load with Scala 3. `scalafix-cli_3` is compiled
+      // against `scalafix-core_3`, and rules running with `scalafix-core_3`
+      // must be compiled with Scala 3, but these rules aren't published for
+      // Scala 3. Therefore, assert that they fail to load in Scala 3.
+      intercept[ScalafixException](availableRules)
+    } else {
+      val rules = availableRules
+      assert(rules.contains("RemoveUnused")) // built-in
+      ruleForDependency.values.foreach { rule =>
+        assert(rules.contains(rule))
+      }
     }
   }
 

@@ -8,8 +8,9 @@ artifacts across Scala compiler versions.
 
 Main modules:
 - `scalafix-interfaces`: Java API for embedding Scalafix in a JVM application.
-- `scalafix-core`: rewriting, linting, and public rule APIs; its published matrix
-  targets the Scala 2 line.
+- `scalafix-core`: rewriting, linting, and public rule APIs; published for
+  Scala 2.12, 2.13 and a single binary-versioned Scala 3 (`_3`) artifact built
+  with the oldest supported Scala 3 line.
 - `scalafix-rules`: built-in rules, cross-built for the supported Scala lines.
 - `scalafix-reflect`: runtime compilation/loading support for external rules.
 - `scalafix-cli`: command-line application and execution engine.
@@ -17,10 +18,20 @@ Main modules:
 - `scalafix-tests`: unit, integration, and rule expectation tests.
 - `scalafix-docs`: code used to generate documentation.
 
-The build also has standalone `core3` and `reflect3` compile-check projects.
-They are not ordinary published matrix rows. In particular, the Scala 3 CLI
-uses the Scala-2-built reflect artifact; inspect the project dependency
-workaround in `build.sbt` before changing this arrangement.
+The Scala 3 rows of `rules`, `reflect`, `cli` and `testkit` are built against
+`scalafix-core_3`, so community rules for a Scala 3 CLI must be published for
+Scala 3 (`_3`).
+
+`rules` and `reflect` use `jvmPlatformDependingOnCore` (in
+`project/ScalafixBuild.scala`) instead of `.dependsOn(core)`. They have a row
+for every full Scala 3 version, but `core` has a single Scala 3 row (built with
+the oldest supported Scala 3, published as `_3`). A matrix `dependsOn` first
+looks for a row with the same Scala version; failing that, it falls back to
+treating Scala 3 as compatible with 2.13. So only the row whose version equals
+core's would get `core3`, and every other Scala 3 row would get `core2_13`.
+The helper pins all Scala 3 rows to `core3` explicitly. Do not add
+`allowMismatchScala` to these projects: sbt reports that mismatch as an error,
+and the setting would turn it into a silent dependency on `core2_13`.
 
 ## Build Architecture
 

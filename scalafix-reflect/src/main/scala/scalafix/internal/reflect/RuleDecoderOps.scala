@@ -28,7 +28,7 @@ object RuleDecoderOps {
     classOf[scalafix.rule.SemanticRule]
   val legacyRuleClass: Class[v0.Rule] =
     classOf[scalafix.rule.Rule]
-  def toRule(cls: Class[_]): v1.Rule = {
+  def toRule(cls: Class[?]): v1.Rule = {
     assertNotOutdatedScalafixRule(cls)
     if (legacySemanticRuleClass.isAssignableFrom(cls)) {
       val fn: v0.SemanticdbIndex => v0.Rule = { index =>
@@ -48,7 +48,7 @@ object RuleDecoderOps {
     }
   }
 
-  def assertNotOutdatedScalafixRule(cls: Class[_]): Unit = {
+  def assertNotOutdatedScalafixRule(cls: Class[?]): Unit = {
     cls.getSuperclass.getName match {
       case "scalafix.rule.Rule" | "scalafix.rule.SemanticRule" =>
         // Custom rule is using 0.5 API that is not supported here.

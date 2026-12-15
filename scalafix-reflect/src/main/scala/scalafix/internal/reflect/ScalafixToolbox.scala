@@ -52,7 +52,7 @@ class ScalafixToolbox {
     (
       compiler.synchronized(compiler.compile(code)) |@|
         RuleInstrumentation.getRuleFqn(code.toMeta)
-    ).map((CompiledRules.apply _).tupled)
+    ).map { case (classloader, fqns) => CompiledRules(classloader, fqns) }
   }
 }
 

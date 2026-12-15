@@ -22,14 +22,44 @@ object ScalafixBuild extends AutoPlugin with GhpagesKeys {
   object autoImport {
     lazy val stableVersion =
       settingKey[String]("Version of latest release to Maven.")
+    // Equivalent to
+    // `.jvmPlatform(CrossVersion.full, scalaVersions).dependsOn(core)`, except
+    // that all Scala 3 rows depend on the single `core_3` row: the
+    // matrix resolution would otherwise pick `core2_13` for any Scala 3 version
+    // other than the one `core_3` is built with.
+    implicit class DependingOnCoreProjectMatrix(matrix: ProjectMatrix) {
+      def jvmPlatformDependingOnCore(
+          core: ProjectMatrix,
+          scalaVersions: Seq[String]
+      ): ProjectMatrix =
+        scalaVersions.foldLeft(matrix) { (acc, sv) =>
+          val coreScalaVersion = if (sv.startsWith("3.")) scala33 else sv
+          acc.customRow(
+            autoScalaLibrary = true,
+            axisValues =
+              Seq(VirtualAxis.jvm, VirtualAxis.scalaVersionAxis(sv, sv)),
+            process = _.dependsOn(LocalProject(core.jvm(coreScalaVersion).id))
+          )
+        }
+    }
+
+    // core_3 & reflect_3 have never been published upstream, so there is
+    // no previous artifact to check binary compatibility against
+    lazy val noMimaForScala3 = Seq(
+      mimaPreviousArtifacts := {
+        if (isScala3.value) Set.empty[ModuleID]
+        else mimaPreviousArtifacts.value
+      }
+    )
     lazy val noPublishAndNoMima = Seq(
       mimaReportBinaryIssues := {},
       mimaPreviousArtifacts := Set.empty,
       publish / skip := true
     )
 
-    // https://github.com/scalameta/scalameta/issues/2485
-    lazy val coreScalaVersions = scala2Versions
+    // Scala 3 artifacts of core are binary-versioned (_3), so build them with
+    // the oldest supported Scala 3 line to keep them usable from all others.
+    lazy val coreScalaVersions = scala2Versions :+ scala33
     lazy val cliScalaVersions = {
       def isSupportedOnRuntimeJavaVersion(scalaVersion: String): Boolean = {
         import Properties.isJavaAtLeast
@@ -43,7 +73,7 @@ object ScalafixBuild extends AutoPlugin with GhpagesKeys {
         }
       }
 
-      (coreScalaVersions ++ scala3Versions)
+      (scala2Versions ++ scala3Versions)
         .filter(isSupportedOnRuntimeJavaVersion)
     }
     lazy val cliScalaVersionsWithTargets: Seq[(String, TargetAxis)] =
@@ -207,7 +237,7 @@ object ScalafixBuild extends AutoPlugin with GhpagesKeys {
         }
     },
     commands += Command.command("ci-docs") { state =>
-      "core3 / Compile / doc" ::
+      s"core${asProjectSuffix(scala33)} / Compile / doc" ::
         "docs2_13/run" :: // reduce risk of errors on deploy-website.yml
         "interfaces/doc" ::
         state
@@ -292,8 +322,6 @@ object ScalafixBuild extends AutoPlugin with GhpagesKeys {
       "-Wconf:cat=deprecation&msg=Rule:s",
       "-Wconf:cat=deprecation&msg=JavaConverters:s",
       "-Wconf:cat=deprecation&msg=AssociatedComments:s",
-      // TODO: remove after replacing compat-metaconfig-macros with proper metaconfig
-      "-Wconf:msg=.*Toplevel definition .* is defined in.*:s",
       // TODO: remove after metaconfig is compiled with Scala 3.10+
       "-Wconf:msg=.*ArrowAssoc.* is deprecated.*:s"
     ),

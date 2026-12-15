@@ -18,6 +18,7 @@ import scala.util.Success
 import scala.util.Try
 
 import scala.meta.internal.io.PathIO
+import scala.meta.internal.{semanticdb => s}
 import scala.meta.io.AbsolutePath
 import scala.meta.io.Classpath
 
@@ -38,6 +39,7 @@ import scalafix.internal.interfaces.MainCallbackImpl
 import scalafix.internal.jgit.JGitDiff
 import scalafix.internal.reflect.ClasspathOps
 import scalafix.internal.reflect.ScalafixToolbox
+import scalafix.Versions
 import scalafix.internal.symtab.SymbolTable
 import scalafix.v1.Configuration
 import scalafix.v1.RuleDecoder
@@ -211,7 +213,31 @@ case class Args(
 
   override def toString: String = ConfEncoder[Args].write(this).toString()
 
-  def configuredSymtab: Configured[SymbolTable] = {
+  def configuredSymtab: Configured[SymbolTable] =
+    if (Versions.scalaVersion.startsWith("3.")) Configured.ok(scala3Symtab)
+    else scala2Symtab
+
+  // scalameta's GlobalSymbolTable lives in semanticdb-scalac-core, which is
+  // only published for Scala 2, and its _2.13 artifact does not link against
+  // semanticdb-shared_3: it calls case class `apply$default$N` methods that
+  // Scala 3 does not emit. Only build it once a semantic rule needs it, so
+  // that syntactic rules keep working with a Scala 3 CLI.
+  private def scala3Symtab: SymbolTable = new SymbolTable {
+    private lazy val underlying: SymbolTable =
+      try ClasspathOps.newSymbolTable(classpath = validatedClasspath)
+      catch {
+        case exception: LinkageError =>
+          throw new UnsupportedOperationException(
+            "Semantic rules aren't supported by this Scala 3 build of Scalafix because there is no Scala 3 version of `semanticdb-scalac-core` and `semanticdb-scalac-core_2.13` doesn't link against `semanticdb-shared_3` (which we're using).",
+            exception
+          )
+      }
+
+    override def info(symbol: String): Option[s.SymbolInformation] =
+      underlying.info(symbol)
+  }
+
+  private def scala2Symtab: Configured[SymbolTable] = {
     Try(
       ClasspathOps.newSymbolTable(classpath = validatedClasspath)
     ) match {
