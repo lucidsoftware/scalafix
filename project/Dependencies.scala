@@ -53,7 +53,7 @@ object Dependencies {
   val nailgunServer = "com.martiansoftware" % "nailgun-server" % nailgunV
   val scalaXml = orgScalaLangMod %% "scala-xml" % scalaXmlV
   val scalameta = orgScalameta %% "scalameta" % scalametaV
-  val scalametaTeskitFor3Use2_13 = (orgScalameta %% "testkit" % scalametaV).cross(CrossVersion.for3Use2_13)
+  val scalametaTeskit = orgScalameta %% "testkit" % scalametaV
   val scalatags = orgLiHaoYi %% "scalatags" % scalatagsV
   val scalatest = "org.scalatest" %% "scalatest" % scalatestV
   val munit = orgScalameta %% "munit" % munitV

@@ -98,16 +98,10 @@ final case class ScalafixArgumentsImpl(args: Args = Args.default)
         .toSeq
         .flatten
 
-    // Community rules won't be published for Scala 3 until core3 is released
-    // (see https://github.com/scalacenter/scalafix/issues/2041), so we can
-    // leverage the fact that cli3 is built against core2_13 to run rules3
-    // alongside Scala 2 community rules. Since cli3 does not bring Scala 3
-    // artifacts other than rule3, the Scalafix runtime and the compiler
-    // itself, there is almost no risk for conflicts between 2.13 and 3
-    // versions for artifacts brought by the user tool classpath.
-    val scalaVersionForDependencies =
-      if (Versions.scalaVersion.startsWith("3.")) Versions.scala213
-      else Versions.scalaVersion
+    // cli3 is built against core3, which is not binary compatible with
+    // core2_13, so community rules must be resolved for the same Scala
+    // version as the one the CLI runs with.
+    val scalaVersionForDependencies = Versions.scalaVersion
 
     val customDependenciesJARs = ScalafixCoursier.toolClasspath(
       repositories,
